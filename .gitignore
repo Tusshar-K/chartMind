@@ -1,0 +1,9 @@
+node_modules/
+.env
+*.db
+*.sqlite
+querydash/backend/uploads/*
+!querydash/backend/uploads/.gitkeep
+dist/
+.DS_Store
+Thumbs.db
