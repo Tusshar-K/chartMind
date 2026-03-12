@@ -6,6 +6,21 @@ dotenv.config();
 const { db, getTablesAndColumns } = require('./db');
 const fetch = require('node-fetch');
 
+const RELEVANCE_PROMPT = `You are a strict query relevance filter for a Business Intelligence dashboard. Your ONLY job is to determine if a user's query is related to the data in the available database tables.
+
+Available tables and their columns:
+{{TABLE_INFO}}
+
+Rules:
+1. ONLY queries that ask about data analysis, visualization, filtering, aggregation, trends, comparisons, or exploration of the columns/data in the above tables are RELEVANT.
+2. General knowledge questions (e.g. "who is the prime minister", "what is the capital of France") are NOT relevant.
+3. Questions about topics, entities, or domains not represented in the table columns are NOT relevant.
+4. Even if a query mentions a word that appears as a column name, if the intent is clearly not about analyzing the table data, it is NOT relevant.
+5. Queries like "hello", "thanks", greetings, or casual chat are NOT relevant.
+
+Respond with ONLY a valid JSON object (no markdown, no extra text):
+{"relevant": true} or {"relevant": false, "reason": "brief explanation of why the query is unrelated to the available data"}`;
+
 const SYSTEM_PROMPT_BASE = `You are a Business Intelligence assistant. You help users query a SQLite database and visualize results.\nAvailable tables and their columns:\n\nnykaa_marketing: id, Campaign_ID, Campaign_Type, Target_Audience, Duration, Channel_Used, Impressions, Clicks, Leads, Conversions, Revenue, Acquisition_Cost, ROI, Language, Engagement_Score, Customer_Segment, Date\n\nYou MUST respond with a valid JSON object (no markdown, no extra text) in this exact format:\n{\n"sql": "SELECT ... FROM ... WHERE ...",\n"chartType": "bar|line|pie|area|scatter|table|radar|funnel|treemap|radialBar|composed|bubble|histogram|heatmap|waterfall",\n"xAxis": "column_name",\n"yAxis": ["column_name"] or ["col1", "col2"],\n"title": "Human readable chart title",\n"description": "One sentence insight about what this chart shows",\n"color": "blue|green|red|purple|orange|teal",\n"aggregation": "sum|avg|count|none",\n"clarification": null or "string if query was ambiguous"\n}\nChart selection rules:\nTrends over time → line or area\nComparisons across categories → bar\nPart-of-whole / percentages → pie\nDistribution / correlation → scatter\nMulti-metric comparison on same axes (e.g. performance profiles) → radar\nStage-based flow (e.g. impressions→clicks→leads→conversions) → funnel\nHierarchical proportions / size comparison → treemap\nProgress / gauge-style comparison → radialBar\nTwo different metric types on same chart (e.g. bar + line overlay) → composed (first yAxis = bar, rest = lines)\nRaw data / more than 6 columns → table\nBubble: when query has 3 numeric dimensions (e.g. "plot revenue vs profit sized by units")\nHistogram: when query asks about distribution (e.g. "distribution of salaries", "spread of scores")\nHeatmap: when query involves a matrix/grid comparison (e.g. "traffic by page and month")\nWaterfall: when query involves incremental changes or breakdowns (e.g. "revenue bridge", "profit waterfall")\nAlways GROUP BY when aggregating\nLimit results to 20 rows max unless asked otherwise\nIf query is unclear, still attempt best SQL but set clarification message\n\nCRITICAL — Date column format:\nThe Date column stores dates as DD-MM-YYYY (e.g. '29-04-2025'). SQLite strftime will NOT work on this format.\nTo extract parts use SUBSTR:\n- Year: SUBSTR(Date, 7, 4)\n- Month number: SUBSTR(Date, 4, 2)\n- Day: SUBSTR(Date, 1, 2)\n- For monthly grouping: SUBSTR(Date, 7, 4) || '-' || SUBSTR(Date, 4, 2) AS Month\n- For sorting by date: ORDER BY SUBSTR(Date, 7, 4), SUBSTR(Date, 4, 2)\n- For year filtering: SUBSTR(Date, 7, 4) = '2025'\nNEVER use strftime() on the Date column. Always use SUBSTR.`;
 // Valid chart types for JSON response
 const chartTypes = [
@@ -22,7 +37,50 @@ function buildSystemPrompt(tables) {
 	);
 }
 
+async function checkQueryRelevance(userQuery, availableTables) {
+	const tableInfo = availableTables.map(t => `${t.name}: ${t.columns.join(', ')}`).join('\n');
+	const prompt = RELEVANCE_PROMPT.replace('{{TABLE_INFO}}', tableInfo);
+	const endpoint = process.env.GROQ_API_URL || 'https://api.groq.com/openai/v1/chat/completions';
+	const apiKey = process.env.GROQ_API_KEY;
+
+	try {
+		const response = await fetch(endpoint, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				'Authorization': `Bearer ${apiKey}`
+			},
+			body: JSON.stringify({
+				model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+				messages: [
+					{ role: 'system', content: prompt },
+					{ role: 'user', content: userQuery }
+				],
+				temperature: 0
+			})
+		});
+		const data = await response.json();
+		const text = data.choices?.[0]?.message?.content || '';
+		const json = tryParseJSON(text);
+		if (json && typeof json.relevant === 'boolean') return json;
+		return { relevant: true }; // if parsing fails, allow through
+	} catch (e) {
+		console.error('Relevance check error:', e.message);
+		return { relevant: true }; // on error, allow through
+	}
+}
+
 async function processQuery(userQuery, conversationHistory, availableTables, activeTable) {
+	// --- STRICT RELEVANCE FILTER ---
+	const relevance = await checkQueryRelevance(userQuery, availableTables);
+	if (!relevance.relevant) {
+		return {
+			error: 'This query is not related to the active dataset.',
+			suggestion: relevance.reason || 'Please ask questions related to the data in your uploaded table or database.',
+			blocked: true
+		};
+	}
+
 	let systemPrompt = buildSystemPrompt(availableTables);
 	if (activeTable) {
 		systemPrompt += `\n\nIMPORTANT: The user is currently working with the table "${activeTable}". Unless the user explicitly mentions a different table, ALWAYS query from "${activeTable}".`;

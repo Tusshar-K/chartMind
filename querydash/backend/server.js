@@ -46,7 +46,7 @@ app.post('/api/query', async (req, res) => {
 		const availableTables = getTablesAndColumns();
 		const aiResp = await processQuery(query, conversationHistory, availableTables, activeTable);
 		if (aiResp.error) {
-			return res.status(400).json({ success: false, error: aiResp.error, suggestion: aiResp.suggestion });
+			return res.status(400).json({ success: false, error: aiResp.error, suggestion: aiResp.suggestion, blocked: aiResp.blocked || false });
 		}
 		const exec = executeAndReturn(aiResp, db);
 		if (exec.error) {

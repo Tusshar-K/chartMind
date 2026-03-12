@@ -48,11 +48,20 @@ class ChartErrorBoundary extends React.Component {
 
 export default function ChartCard(props) {
 	if (props.error) {
+		const isBlocked = props.blocked;
 		return (
-			<div className="bg-surface rounded-[8px] p-5 border border-red-500/40 animate-fade-in">
-				<div className="font-cormorant font-bold text-[20px] text-red-400 mb-1">Error</div>
-				<div className="text-muted text-[17px] mb-2">{props.error}</div>
-				{props.suggestion && <div className="text-yellow-400 text-[16px]">Suggestion: {props.suggestion}</div>}
+			<div className={`bg-surface rounded-[8px] p-5 border animate-fade-in ${isBlocked ? 'border-amber-500/50' : 'border-red-500/40'}`}>
+				{isBlocked && (
+					<div className="flex items-center gap-2 mb-2">
+						<span className="text-[20px]">🚫</span>
+						<span className="text-[11px] uppercase tracking-[2px] font-medium" style={{ color: '#d4a054' }}>Off-topic Query</span>
+					</div>
+				)}
+				<div className={`font-cormorant font-bold text-[20px] mb-1 ${isBlocked ? 'text-amber-400' : 'text-red-400'}`}>
+					{isBlocked ? 'Query Not Related to Active Dataset' : 'Error'}
+				</div>
+				<div className="text-muted text-[17px] mb-2">{isBlocked ? 'Your question doesn\'t appear to be related to the data in the current table. ChartMind can only answer questions about your active dataset.' : props.error}</div>
+				{props.suggestion && <div className={`text-[16px] ${isBlocked ? 'text-amber-300/80' : 'text-yellow-400'}`}>💡 {props.suggestion}</div>}
 			</div>
 		);
 	}

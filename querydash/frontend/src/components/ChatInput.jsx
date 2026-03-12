@@ -35,7 +35,7 @@ export default function ChatInput({ state, dispatch }) {
 			}
 		} catch (e) {
 			const errData = e.response?.data;
-			dispatch({ type: 'ADD_DASHBOARD', dashboard: { id: uuidv4(), error: errData?.error || e.message, suggestion: errData?.suggestion, query: input } });
+			dispatch({ type: 'ADD_DASHBOARD', dashboard: { id: uuidv4(), error: errData?.error || e.message, suggestion: errData?.suggestion, blocked: errData?.blocked || false, query: input } });
 		}
 		setInput('');
 		setLoading(false);
